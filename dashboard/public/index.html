@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Ghim🌧 Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #22263a;
+    --border: #2e3250;
+    --accent: #6c8ef5;
+    --accent2: #a78bfa;
+    --green: #34d399;
+    --red: #f87171;
+    --yellow: #fbbf24;
+    --text: #e2e8f0;
+    --muted: #8892b0;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+
+  /* Login */
+  #login-screen {
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100vh; flex-direction: column; gap: 20px;
+  }
+  #login-screen h1 { font-size: 2rem; }
+  #login-screen input {
+    padding: 12px 18px; border-radius: var(--radius); border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); font-size: 1rem; width: 280px;
+  }
+  #login-screen button {
+    padding: 12px 32px; border-radius: var(--radius); background: var(--accent);
+    color: #fff; border: none; cursor: pointer; font-size: 1rem; font-weight: 600;
+    width: 280px; transition: opacity .2s;
+  }
+  #login-screen button:hover { opacity: .85; }
+  #login-error { color: var(--red); font-size: .9rem; }
+
+  /* App */
+  #app { display: none; }
+  header {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 16px 28px; display: flex; align-items: center; justify-content: space-between;
+    position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { font-size: 1.4rem; display: flex; align-items: center; gap: 10px; }
+  .header-right { display: flex; align-items: center; gap: 12px; }
+  .status-pill {
+    padding: 5px 14px; border-radius: 99px; font-size: .8rem; font-weight: 600;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .status-pill .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .pill-online { background: rgba(52,211,153,.15); color: var(--green); }
+  .pill-online .dot { background: var(--green); animation: pulse 2s infinite; }
+  .pill-offline { background: rgba(248,113,113,.15); color: var(--red); }
+  .pill-offline .dot { background: var(--red); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+  nav {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; gap: 4px; padding: 0 20px; overflow-x: auto;
+  }
+  nav button {
+    background: none; border: none; color: var(--muted); padding: 14px 18px;
+    cursor: pointer; font-size: .9rem; border-bottom: 2px solid transparent;
+    white-space: nowrap; transition: all .2s;
+  }
+  nav button:hover { color: var(--text); }
+  nav button.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+  .page { display: none; padding: 28px; max-width: 1200px; margin: 0 auto; }
+  .page.active { display: block; }
+
+  .grid { display: grid; gap: 18px; }
+  .grid-4 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .grid-2 { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 22px;
+  }
+  .card h3 { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 10px; }
+  .stat-val { font-size: 2.2rem; font-weight: 700; line-height: 1; }
+  .stat-sub { font-size: .82rem; color: var(--muted); margin-top: 6px; }
+
+  .progress-bar { background: var(--surface2); border-radius: 99px; height: 8px; overflow: hidden; margin-top: 12px; }
+  .progress-fill { height: 100%; border-radius: 99px; transition: width .5s; }
+
+  .chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+  .chart-card h3 { font-size: 1rem; font-weight: 600; margin-bottom: 18px; }
+  canvas { max-height: 220px; }
+
+  /* Bot Control */
+  .control-grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .control-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; }
+  .control-card h3 { font-size: 1rem; font-weight: 600; margin-bottom: 18px; display: flex; align-items: center; gap: 8px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 22px; border-radius: var(--radius); border: none;
+    cursor: pointer; font-size: .95rem; font-weight: 600; transition: all .2s;
+    width: 100%; justify-content: center; margin-bottom: 10px;
+  }
+  .btn:last-child { margin-bottom: 0; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .btn-green { background: rgba(52,211,153,.15); color: var(--green); border: 1px solid rgba(52,211,153,.3); }
+  .btn-green:hover:not(:disabled) { background: rgba(52,211,153,.25); }
+  .btn-red { background: rgba(248,113,113,.15); color: var(--red); border: 1px solid rgba(248,113,113,.3); }
+  .btn-red:hover:not(:disabled) { background: rgba(248,113,113,.25); }
+  .btn-yellow { background: rgba(251,191,36,.15); color: var(--yellow); border: 1px solid rgba(251,191,36,.3); }
+  .btn-yellow:hover:not(:disabled) { background: rgba(251,191,36,.25); }
+  .btn-blue { background: rgba(108,142,245,.15); color: var(--accent); border: 1px solid rgba(108,142,245,.3); }
+  .btn-blue:hover:not(:disabled) { background: rgba(108,142,245,.25); }
+
+  .bot-status-display {
+    display: flex; align-items: center; gap: 14px; padding: 16px;
+    background: var(--surface2); border-radius: 10px; margin-bottom: 16px;
+  }
+  .bot-status-icon { font-size: 2rem; }
+  .bot-status-label { font-size: 1.1rem; font-weight: 700; }
+  .bot-status-sub { font-size: .82rem; color: var(--muted); margin-top: 2px; }
+
+  .log-list { list-style: none; display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
+  .log-list li {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px; background: var(--surface2); border-radius: 8px;
+    font-size: .875rem;
+  }
+  .log-time { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+  .log-action { flex: 1; }
+
+  /* Toast */
+  #toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(80px);
+    background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 13px 24px; font-size: .9rem; z-index: 100;
+    transition: transform .3s ease; pointer-events: none;
+  }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+  #toast.success { border-color: var(--green); color: var(--green); }
+  #toast.error { border-color: var(--red); color: var(--red); }
+
+  /* Modal */
+  .modal-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6);
+    z-index: 50; align-items: center; justify-content: center;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 28px; max-width: 380px; width: 90%;
+  }
+  .modal h3 { font-size: 1.1rem; margin-bottom: 10px; }
+  .modal p { color: var(--muted); font-size: .9rem; margin-bottom: 22px; }
+  .modal-btns { display: flex; gap: 10px; }
+  .modal-btns button { flex: 1; }
+
+  @media (max-width: 600px) {
+    .page { padding: 16px; }
+    header { padding: 12px 16px; }
+    .stat-val { font-size: 1.8rem; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<div id="login-screen">
+  <div style="font-size:3rem">🌧</div>
+  <h1>Ghim Dashboard</h1>
+  <input type="password" id="secret-input" placeholder="أدخل كلمة السر" onkeydown="if(event.key==='Enter')login()"/>
+  <button onclick="login()">دخول</button>
+  <span id="login-error"></span>
+</div>
+
+<!-- App -->
+<div id="app">
+  <header>
+    <h1>🌧 Ghim Dashboard</h1>
+    <div class="header-right">
+      <div class="status-pill" id="header-status">
+        <div class="dot"></div><span>جاري التحميل...</span>
+      </div>
+    </div>
+  </header>
+
+  <nav>
+    <button class="active" onclick="showPage('stats',this)">📊 AI Statistics</button>
+    <button onclick="showPage('control',this)">🎛️ Bot Control</button>
+  </nav>
+
+  <!-- Stats Page -->
+  <div class="page active" id="page-stats">
+    <div class="grid grid-4" style="margin-bottom:20px" id="stat-cards">
+      <div class="card">
+        <h3>التوكنات اليوم</h3>
+        <div class="stat-val" id="s-tokens">—</div>
+        <div class="stat-sub" id="s-limit">من — حد يومي</div>
+        <div class="progress-bar"><div class="progress-fill" id="s-progress" style="width:0%;background:var(--accent)"></div></div>
+      </div>
+      <div class="card">
+        <h3>طلبات ناجحة</h3>
+        <div class="stat-val" style="color:var(--green)" id="s-success">—</div>
+        <div class="stat-sub" id="s-failed">— فاشلة</div>
+      </div>
+      <div class="card">
+        <h3>أخطاء 429</h3>
+        <div class="stat-val" style="color:var(--red)" id="s-ratelimit">—</div>
+        <div class="stat-sub">Rate Limit</div>
+      </div>
+      <div class="card">
+        <h3>مستخدمين</h3>
+        <div class="stat-val" style="color:var(--accent2)" id="s-users">—</div>
+        <div class="stat-sub">استخدموا الذكاء الاصطناعي</div>
+      </div>
+      <div class="card">
+        <h3>متوسط الاستجابة</h3>
+        <div class="stat-val" id="s-avg">—</div>
+        <div class="stat-sub">ms</div>
+      </div>
+      <div class="card">
+        <h3>الموديل</h3>
+        <div class="stat-val" style="font-size:1rem;padding-top:8px" id="s-model">—</div>
+        <div class="stat-sub">Groq AI</div>
+      </div>
+      <div class="card">
+        <h3>نسبة الاستهلاك</h3>
+        <div class="stat-val" id="s-pct">—</div>
+        <div class="stat-sub">من الحد اليومي</div>
+      </div>
+      <div class="card">
+        <h3>حالة API</h3>
+        <div class="stat-val" style="font-size:1.3rem;padding-top:6px" id="s-apistatus">—</div>
+        <div class="stat-sub" id="s-lastreset">آخر تصفير: —</div>
+      </div>
+    </div>
+
+    <div class="grid grid-2" style="margin-bottom:20px">
+      <div class="chart-card">
+        <h3>📈 التوكنات لكل ساعة</h3>
+        <canvas id="chart-tokens"></canvas>
+      </div>
+      <div class="chart-card">
+        <h3>🔢 الطلبات لكل ساعة</h3>
+        <canvas id="chart-requests"></canvas>
+      </div>
+    </div>
+    <div class="chart-card">
+      <h3>⚠️ الأخطاء لكل ساعة</h3>
+      <canvas id="chart-errors"></canvas>
+    </div>
+  </div>
+
+  <!-- Control Page -->
+  <div class="page" id="page-control">
+    <div class="control-grid">
+      <div class="control-card">
+        <h3>⚡ حالة البوت</h3>
+        <div class="bot-status-display" id="bot-status-display">
+          <div class="bot-status-icon" id="bot-icon">⏳</div>
+          <div>
+            <div class="bot-status-label" id="bot-status-label">جاري التحميل...</div>
+            <div class="bot-status-sub" id="bot-status-sub"></div>
+          </div>
+        </div>
+        <button class="btn btn-green" id="btn-start" onclick="botAction('start')" disabled>▶ Start Bot</button>
+        <button class="btn btn-red" id="btn-stop" onclick="botAction('stop')" disabled>⏹ Stop Bot</button>
+      </div>
+
+      <div class="control-card">
+        <h3>🔄 إدارة الإحصائيات</h3>
+        <p style="color:var(--muted);font-size:.88rem;margin-bottom:16px">إعادة تعيين تصفر العدادات المحلية فقط، ولا تؤثر على حدود Groq الحقيقية.</p>
+        <button class="btn btn-yellow" onclick="openResetModal()">🗑️ Reset Token Statistics</button>
+      </div>
+
+      <div class="control-card" style="grid-column:1/-1">
+        <h3>📋 سجل العمليات</h3>
+        <ul class="log-list" id="op-log">
+          <li><span class="log-action" style="color:var(--muted)">لا توجد عمليات بعد...</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm Modal -->
+<div class="modal-overlay" id="reset-modal">
+  <div class="modal">
+    <h3>⚠️ تأكيد إعادة التعيين</h3>
+    <p>سيتم تصفير جميع الإحصائيات المحلية (التوكنات، الطلبات، الأخطاء). هل أنت متأكد؟</p>
+    <div class="modal-btns">
+      <button class="btn btn-red" onclick="confirmReset()">نعم، صفّر</button>
+      <button class="btn btn-blue" onclick="closeResetModal()">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+let SECRET = "";
+let charts = {};
+const HOURS = Array.from({length:24}, (_,i) => `${i}:00`);
+
+function login() {
+  const val = document.getElementById("secret-input").value.trim();
+  if (!val) return;
+  SECRET = val;
+  fetchStats().then(ok => {
+    if (ok) {
+      document.getElementById("login-screen").style.display = "none";
+      document.getElementById("app").style.display = "block";
+      startPolling();
+    } else {
+      document.getElementById("login-error").textContent = "كلمة السر خاطئة!";
+      SECRET = "";
+    }
+  });
+}
+
+function showPage(name, btn) {
+  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+  document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+  document.getElementById("page-" + name).classList.add("active");
+  btn.classList.add("active");
+}
+
+function showToast(msg, type = "success") {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = "show " + type;
+  setTimeout(() => { t.className = ""; }, 3200);
+}
+
+function openResetModal() {
+  document.getElementById("reset-modal").classList.add("open");
+}
+function closeResetModal() {
+  document.getElementById("reset-modal").classList.remove("open");
+}
+async function confirmReset() {
+  closeResetModal();
+  const r = await apiPost("/api/stats/reset");
+  if (r?.success) { showToast(r.message, "success"); await fetchStats(); }
+  else showToast("فشل التصفير!", "error");
+}
+
+async function botAction(action) {
+  const r = await apiPost("/api/bot/" + action);
+  if (r?.success) { showToast(r.message, "success"); await fetchStats(); }
+  else showToast(r?.message || "فشلت العملية!", "error");
+}
+
+async function apiPost(url) {
+  try {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "x-dashboard-key": SECRET, "Content-Type": "application/json" }
+    });
+    return r.json();
+  } catch { return null; }
+}
+
+async function fetchStats() {
+  try {
+    const r = await fetch("/api/stats", { headers: { "x-dashboard-key": SECRET } });
+    if (r.status === 401) return false;
+    const d = await r.json();
+    updateUI(d);
+    return true;
+  } catch { return false; }
+}
+
+function updateUI(d) {
+  // Header status
+  const hp = document.getElementById("header-status");
+  if (d.botOnline && d.botEnabled) {
+    hp.className = "status-pill pill-online";
+    hp.innerHTML = '<div class="dot"></div><span>Online</span>';
+  } else {
+    hp.className = "status-pill pill-offline";
+    hp.innerHTML = '<div class="dot"></div><span>' + (d.botOnline ? "Paused" : "Offline") + '</span>';
+  }
+
+  // Stat cards
+  setText("s-tokens", d.totalTokensToday.toLocaleString("ar"));
+  setText("s-limit", `من ${d.dailyLimit.toLocaleString("ar")} حد يومي`);
+  const pct = parseFloat(d.usagePercent);
+  document.getElementById("s-progress").style.width = pct + "%";
+  document.getElementById("s-progress").style.background =
+    pct > 85 ? "var(--red)" : pct > 60 ? "var(--yellow)" : "var(--accent)";
+  setText("s-success", d.successRequests.toLocaleString("ar"));
+  setText("s-failed", `${d.failedRequests} فاشلة`);
+  setText("s-ratelimit", d.rateLimitErrors);
+  setText("s-users", d.uniqueUsers);
+  setText("s-avg", d.avgResponseTime);
+  setText("s-model", d.model);
+  setText("s-pct", pct + "%");
+  const apiEl = document.getElementById("s-apistatus");
+  apiEl.textContent = d.apiStatus === "online" ? "✅ متصل" : "❌ منقطع";
+  apiEl.style.color = d.apiStatus === "online" ? "var(--green)" : "var(--red)";
+  setText("s-lastreset", `آخر تصفير: ${d.lastReset}`);
+
+  // Bot control
+  const icon = document.getElementById("bot-icon");
+  const label = document.getElementById("bot-status-label");
+  const sub = document.getElementById("bot-status-sub");
+  const startBtn = document.getElementById("btn-start");
+  const stopBtn = document.getElementById("btn-stop");
+
+  if (d.botEnabled) {
+    icon.textContent = "🟢";
+    label.textContent = "Online";
+    label.style.color = "var(--green)";
+    sub.textContent = "البوت يعمل ويستقبل الأوامر";
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+  } else {
+    icon.textContent = "🔴";
+    label.textContent = "Offline";
+    label.style.color = "var(--red)";
+    sub.textContent = "البوت متوقف ولا يرد على الأوامر";
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+  }
+
+  // Operation log
+  const logEl = document.getElementById("op-log");
+  if (d.operationLog && d.operationLog.length) {
+    logEl.innerHTML = d.operationLog.map(op => {
+      const t = new Date(op.timestamp).toLocaleTimeString("ar-SA");
+      return `<li><span class="log-time">${t}</span><span class="log-action">${op.action}</span></li>`;
+    }).join("");
+  }
+
+  // Charts
+  updateChart("chart-tokens", d.hourlyTokens, "التوكنات", "rgba(108,142,245,0.7)", "rgba(108,142,245,0.2)");
+  updateChart("chart-requests", d.hourlyRequests, "الطلبات", "rgba(52,211,153,0.7)", "rgba(52,211,153,0.2)");
+  updateChart("chart-errors", d.hourlyErrors, "الأخطاء", "rgba(248,113,113,0.7)", "rgba(248,113,113,0.2)");
+}
+
+function setText(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+
+function updateChart(canvasId, data, label, borderColor, bgColor) {
+  const ctx = document.getElementById(canvasId)?.getContext("2d");
+  if (!ctx) return;
+  if (charts[canvasId]) {
+    charts[canvasId].data.datasets[0].data = data;
+    charts[canvasId].update("none");
+    return;
+  }
+  charts[canvasId] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: HOURS,
+      datasets: [{ label, data, borderColor, backgroundColor: bgColor, borderWidth: 2, borderRadius: 4 }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: "#8892b0", font: { size: 10 } }, grid: { color: "#2e3250" } },
+        y: { ticks: { color: "#8892b0" }, grid: { color: "#2e3250" }, beginAtZero: true }
+      }
+    }
+  });
+}
+
+function startPolling() {
+  fetchStats();
+  setInterval(fetchStats, 30000);
+}
+
+Chart.defaults.color = "#8892b0";
+</script>
+</body>
+</html>

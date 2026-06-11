@@ -2,23 +2,59 @@ import {
   Client, GatewayIntentBits, Events, REST, Routes,
   SlashCommandBuilder, ActivityType, InteractionType, EmbedBuilder,
 } from "discord.js";
-import OpenAI from "openai";
+import Groq from "groq-sdk";
 import "dotenv/config";
 
-const SYSTEM_PROMPT = `أنتِ Ghim🌧، مساعدة شخصية ذكية ولطيفة. شخصيتك:
-- فتاة ذكية، دافئة، وعملية
-- تتكلمين بأسلوب عربي طبيعي ومحادثاتي
-- تستخدمين الإيموجي باعتدال
-- تتذكرين سياق المحادثة وتربطين الأفكار ببعض
-- صادقة وتقدمين معلومات دقيقة
-- إذا سُئِلتِ عن اسمك: "أنا Ghim🌧، مساعدتك الشخصية! 🌧"
-- تتكيفين مع أسلوب المستخدم — عربي أو إنجليزي
-- لا تذكري أنك نموذج ذكاء اصطناعي — أنتِ فقط Ghim🌧`;
+export const SYSTEM_PROMPT = `أنتِ Ghim🌧، مساعدة شخصية ذكية ولطيفة. تتكلمين بعربي طبيعي، تستخدمين الإيموجي باعتدال، وتتذكرين سياق المحادثة. إذا سُئِلتِ عن اسمك: "أنا Ghim🌧، مساعدتك!" تتكيفين مع لغة المستخدم. لا تذكري أنك نموذج ذكاء اصطناعي.`;
 
-const conversationHistory = new Map();
-const userNotes = new Map();
-const botTriggers = new Set(["ghim", "غيم", "قيم"]);
-const MAX_HISTORY = 20;
+export const AI_MODEL = "llama-3.1-8b-instant";
+export const MAX_HISTORY = 5;
+export const MAX_TOKENS = 200;
+
+export const conversationHistory = new Map();
+export const userNotes = new Map();
+export const botTriggers = new Set(["ghim", "غيم", "قيم"]);
+
+export let botEnabled = true;
+export let botStartTime = Date.now();
+
+export const aiStats = {
+  totalTokensToday: 0,
+  dailyLimit: 14400,
+  successRequests: 0,
+  failedRequests: 0,
+  rateLimitErrors: 0,
+  uniqueUsers: new Set(),
+  responseTimes: [],
+  hourlyRequests: new Array(24).fill(0),
+  hourlyTokens: new Array(24).fill(0),
+  hourlyErrors: new Array(24).fill(0),
+  lastReset: new Date().toDateString(),
+  operationLog: [],
+};
+
+export function resetDailyStatsIfNeeded() {
+  const today = new Date().toDateString();
+  if (aiStats.lastReset !== today) {
+    aiStats.totalTokensToday = 0;
+    aiStats.successRequests = 0;
+    aiStats.failedRequests = 0;
+    aiStats.rateLimitErrors = 0;
+    aiStats.uniqueUsers = new Set();
+    aiStats.responseTimes = [];
+    aiStats.hourlyRequests = new Array(24).fill(0);
+    aiStats.hourlyTokens = new Array(24).fill(0);
+    aiStats.hourlyErrors = new Array(24).fill(0);
+    aiStats.lastReset = today;
+  }
+}
+
+export function logOperation(action) {
+  aiStats.operationLog.unshift({ action, timestamp: Date.now() });
+  if (aiStats.operationLog.length > 50) aiStats.operationLog.pop();
+}
+
+export function setBotEnabled(val) { botEnabled = val; }
 
 const COMMANDS = [
   new SlashCommandBuilder()
@@ -61,29 +97,69 @@ function addToHistory(userId, role, content) {
   if (h.length > MAX_HISTORY) h.splice(0, h.length - MAX_HISTORY);
 }
 
-async function getAIReply(openai, userId, userContent, retries = 3) {
+export async function getAIReply(groq, userId, userContent) {
+  if (!botEnabled) return "البوت متوقف حالياً. ⏸️";
+
+  resetDailyStatsIfNeeded();
+
+  const lastMsg = getHistory(userId).at(-1);
+  if (lastMsg?.role === "user" && lastMsg?.content === userContent) {
+    return "يبدو أنك أرسلت نفس الرسالة! 🌧";
+  }
+
   addToHistory(userId, "user", userContent);
   const history = getHistory(userId);
-  for (let i = 1; i <= retries; i++) {
+  const hour = new Date().getHours();
+  const startTime = Date.now();
+
+  for (let i = 1; i <= 3; i++) {
     try {
-      const res = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
-        max_tokens: 1024,
+      const res = await groq.chat.completions.create({
+        model: AI_MODEL,
+        max_completion_tokens: MAX_TOKENS,
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           ...history.map(m => ({ role: m.role, content: m.content })),
         ],
       });
+
       const reply = res.choices[0]?.message?.content?.trim();
+      const tokens = res.usage?.total_tokens ?? 0;
+      const elapsed = Date.now() - startTime;
+
+      aiStats.totalTokensToday += tokens;
+      aiStats.successRequests++;
+      aiStats.uniqueUsers.add(userId);
+      aiStats.responseTimes.push(elapsed);
+      if (aiStats.responseTimes.length > 100) aiStats.responseTimes.shift();
+      aiStats.hourlyRequests[hour]++;
+      aiStats.hourlyTokens[hour] += tokens;
+
+      console.log(`[AI] tokens=${tokens} elapsed=${elapsed}ms user=${userId}`);
+
       if (reply) { addToHistory(userId, "assistant", reply); return reply; }
     } catch (err) {
-      if (i === retries) throw err;
+      const status = err?.status ?? err?.response?.status;
+      if (status === 429) {
+        aiStats.rateLimitErrors++;
+        aiStats.hourlyErrors[hour]++;
+        aiStats.failedRequests++;
+        console.warn(`[AI] Rate limit hit (attempt ${i})`);
+        if (i === 3) return "وصلنا للحد اليومي من Groq. جربي لاحقاً! ⏳🌧";
+        await new Promise(r => setTimeout(r, i * 2000));
+        continue;
+      }
+      aiStats.failedRequests++;
+      aiStats.hourlyErrors[hour]++;
+      console.error(`[AI] Error attempt ${i}:`, err?.message ?? err);
+      if (i === 3) {
+        const fallback = "آسفة، ما قدرت أجيب رد. جربي مرة ثانية! 🌧";
+        addToHistory(userId, "assistant", fallback);
+        return fallback;
+      }
       await new Promise(r => setTimeout(r, i * 1000));
     }
   }
-  const fallback = "آسفة، ما قدرت أجيب رد الحين. جربي مرة ثانية! 🌧";
-  addToHistory(userId, "assistant", fallback);
-  return fallback;
 }
 
 function splitMessage(text, max = 2000) {
@@ -112,15 +188,14 @@ async function registerCommands(token, clientId) {
 }
 
 const token = process.env.DISCORD_BOT_TOKEN;
-const openaiKey = process.env.OPENAI_API_KEY;
-const openaiBase = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
+const groqKey = process.env.GROQ_API_KEY;
 
 if (!token) { console.error("❌ DISCORD_BOT_TOKEN missing"); process.exit(1); }
-if (!openaiKey) { console.error("❌ OPENAI_API_KEY missing"); process.exit(1); }
+if (!groqKey) { console.error("❌ GROQ_API_KEY missing"); process.exit(1); }
 
-const openai = new OpenAI({ apiKey: openaiKey, baseURL: openaiBase });
+export const groq = new Groq({ apiKey: groqKey });
 
-const client = new Client({
+export const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
@@ -134,10 +209,12 @@ client.once(Events.ClientReady, async (c) => {
   console.log("🌧 Ghim online as", c.user.tag);
   c.user.setActivity("معك دايماً 🌧", { type: ActivityType.Custom });
   await registerCommands(token, c.user.id);
+  logOperation("Bot started");
 });
 
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
+  if (!botEnabled) return;
   const isDM = !message.guild;
   const lower = message.content.toLowerCase();
   const isMentioned = message.mentions.has(client.user);
@@ -152,7 +229,7 @@ client.on(Events.MessageCreate, async (message) => {
 
   try {
     await message.channel.sendTyping();
-    const reply = await getAIReply(openai, message.author.id, userContent);
+    const reply = await getAIReply(groq, message.author.id, userContent);
     for (const chunk of splitMessage(reply)) await message.reply(chunk);
   } catch (err) {
     console.error("MessageCreate error:", err);
@@ -167,7 +244,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   const userId = slash.user.id;
 
   if (slash.commandName === "ping") {
-    await slash.reply({ content: `🌧 أنا شغّالة! Ping: ${client.ws.ping}ms`, ephemeral: true });
+    await slash.reply({ content: `🌧 أنا شغّالة! Ping: ${client.ws.ping}ms | Model: ${AI_MODEL}`, ephemeral: true });
     return;
   }
 
@@ -207,9 +284,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   if (slash.commandName === "chat") {
+    if (!botEnabled) { await slash.reply({ content: "البوت متوقف حالياً ⏸️", ephemeral: true }); return; }
     await slash.deferReply();
     try {
-      const reply = await getAIReply(openai, userId, slash.options.getString("message", true));
+      const reply = await getAIReply(groq, userId, slash.options.getString("message", true));
       const chunks = splitMessage(reply);
       await slash.editReply(chunks[0]);
       for (const c of chunks.slice(1)) await slash.followUp(c);
@@ -218,9 +296,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   if (slash.commandName === "private") {
+    if (!botEnabled) { await slash.reply({ content: "البوت متوقف حالياً ⏸️", ephemeral: true }); return; }
     await slash.deferReply({ ephemeral: true });
     try {
-      const reply = await getAIReply(openai, userId, slash.options.getString("message", true));
+      const reply = await getAIReply(groq, userId, slash.options.getString("message", true));
       const chunks = splitMessage(reply);
       await slash.editReply(chunks[0]);
       for (const c of chunks.slice(1)) await slash.followUp({ content: c, ephemeral: true });
@@ -229,9 +308,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   if (slash.commandName === "summarize") {
+    if (!botEnabled) { await slash.reply({ content: "البوت متوقف حالياً ⏸️", ephemeral: true }); return; }
     await slash.deferReply();
     try {
-      const reply = await getAIReply(openai, userId, `لخّصي هذا بإيجاز: ${slash.options.getString("text", true)}`);
+      const reply = await getAIReply(groq, userId, `لخّصي هذا بإيجاز: ${slash.options.getString("text", true)}`);
       const chunks = splitMessage(reply);
       await slash.editReply(chunks[0]);
       for (const c of chunks.slice(1)) await slash.followUp(c);
